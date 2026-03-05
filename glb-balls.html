@@ -52,8 +52,13 @@
       const INITIAL_CENTER_DISTANCE = 2.2;
       const INITIAL_DEPTH_OFFSET = 0.15;
 
-      const GLB_URL =
-        "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0/Duck/glTF-Binary/Duck.glb";
+      const GLB_URLS = [
+        "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0/Duck/glTF-Binary/Duck.glb",
+        "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0/Avocado/glTF-Binary/Avocado.glb",
+      ];
+      const MODEL_SWITCH_INTERVAL = 5000; // ミリ秒
+      let currentModelIndex = 0;
+      let modelTemplates = [];
 
       // ─── レンダラー ───
       const app = document.getElementById("app");
@@ -104,19 +109,19 @@
       const physicsParams = {
         springK: 0.0005,
         damping: 0.99,
-        restitution: 0.32,
+        restitution: 0.1,
         maxSpeed: 0.13,
-        separationStrength: 0.85,
-        minSeparation: 1,
-        iterations: 8,
+        separationStrength: 0.25,
+        minSeparation: 0.1,
+        iterations: 14,
         mouseRadius: 1.0,
         mouseStrength: 0.185,
       };
       const softBodyParams = {
-        stretchAmount: 0.22,
-        springStiffness: 0.14,
-        springDamping: 0.1,
-        breathingAmplitude: 0.018,
+        stretchAmount: 1.6,
+        springStiffness: 1.22,
+        springDamping: 0.15,
+        breathingAmplitude: 0.035,
         breathingSpeed: 1.35,
       };
 
@@ -125,17 +130,14 @@
         const root = new THREE.Group();
         const deform = new THREE.Group();
         root.add(deform);
-
         const visual = modelTemplate.clone();
         fitModelToRadius(visual, 1);
         visual.rotation.y = Math.random() * Math.PI * 2;
         deform.add(visual);
-
         root.position.set(x, 0, z);
         scene.add(root);
 
         const spinSpeed = (0.3 + Math.random() * 0.4) * (Math.random() < 0.5 ? 1 : -1);
-
         return {
           mesh: root,
           deform,
@@ -153,7 +155,28 @@
           stretchBlend: 0,
           breathingBlend: 0,
           breathingPhase: Math.random() * Math.PI * 2,
+          popScale: 1,
         };
+      }
+
+      // ─── モデル切り替え ───
+      function switchModel(newTemplate) {
+        for (const b of balls) {
+          b.deform.remove(b.visual);
+          const newVisual = newTemplate.clone();
+          fitModelToRadius(newVisual, 1);
+          newVisual.rotation.y = Math.random() * Math.PI * 2;
+          b.deform.add(newVisual);
+          b.visual = newVisual;
+          b.popScale = 0.01;
+        }
+      }
+
+      function startModelRotation() {
+        setInterval(() => {
+          currentModelIndex = (currentModelIndex + 1) % modelTemplates.length;
+          switchModel(modelTemplates[currentModelIndex]);
+        }, MODEL_SWITCH_INTERVAL);
       }
 
       // ─── マウス ───
@@ -248,7 +271,7 @@
               const iSum = a.invMass + b.invMass;
               const wa = a.invMass / iSum,
                 wb = b.invMass / iSum;
-              const corr = pen * physicsParams.separationStrength;
+              const corr = Math.min(pen * physicsParams.separationStrength, 0.05);
               a.position.x -= ux * corr * wa;
               a.position.y -= uy * corr * wa;
               a.position.z -= uz * corr * wa;
@@ -297,8 +320,8 @@
           tmpB.copy(b.prevPosition).lerp(b.position, alpha);
           b.mesh.position.copy(tmpB);
 
-          b.visual.rotation.y += b.spinSpeed * 0.016;
-          b.visual.rotation.x += b.spinSpeed * 0.016;
+          // b.visual.rotation.y += b.spinSpeed * 0.016;
+          // b.visual.rotation.x += b.spinSpeed * 0.016;
           const dx = b.softOffset.x,
             dy = b.softOffset.y,
             dz = b.softOffset.z;
@@ -315,16 +338,19 @@
                   b.breathingBlend
               : 1;
 
+          // ポップアニメーション
+          b.popScale += (1 - b.popScale) * 0.08;
+
           if (b.stretchBlend > 0.01 && sLen > 1e-4) {
             const sf = 1 + Math.min(sLen / 0.15, 1) * softBodyParams.stretchAmount * b.stretchBlend;
             const pp = 1 / Math.sqrt(sf);
             stretchAxis.set(dx / sLen, dy / sLen, dz / sLen);
             tQuat.setFromUnitVectors(zAxis, stretchAxis);
             b.deform.quaternion.slerp(tQuat, 0.25);
-            b.deform.scale.set(breath * pp, breath * pp, breath * sf);
+            b.deform.scale.set(breath * pp * b.popScale, breath * pp * b.popScale, breath * sf * b.popScale);
           } else {
             b.deform.quaternion.slerp(iQuat, 0.12);
-            b.deform.scale.setScalar(breath);
+            b.deform.scale.setScalar(breath * b.popScale);
           }
         }
         renderer.render(scene, camera);
@@ -367,8 +393,11 @@
 
       // ─── 初期化（即実行） ───
       (async function init() {
-        const gltf = await loadGLB(GLB_URL);
-        const modelTemplate = gltf.scene;
+        // 全モデルを並列でプリロード
+        const gltfs = await Promise.all(GLB_URLS.map((url) => loadGLB(url)));
+        modelTemplates = gltfs.map((g) => g.scene);
+
+        const modelTemplate = modelTemplates[0];
 
         const xHalf =
           Math.sqrt(
@@ -386,6 +415,7 @@
           createBall(modelTemplate, -xHalf2, INITIAL_DEPTH_OFFSET),
         ];
 
+        startModelRotation();
         loop();
       })();
     </script>
